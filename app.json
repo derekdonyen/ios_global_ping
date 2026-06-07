@@ -5,6 +5,9 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
+    "plugins": [
+      "expo-iap"
+    ],
     "userInterfaceStyle": "light",
     "splash": {
       "backgroundColor": "#f7f8fb"
@@ -15,7 +18,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.derekdonyen.globalping",
-      "buildNumber": "2",
+      "buildNumber": "3",
       "infoPlist": {
         "CFBundleDisplayName": "Global Ping",
         "ITSAppUsesNonExemptEncryption": false

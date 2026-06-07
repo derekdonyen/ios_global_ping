@@ -1,5 +1,6 @@
 import { StatusBar } from "expo-status-bar";
-import { useMemo, useState } from "react";
+import { ErrorCode, useIAP } from "expo-iap";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -16,6 +17,8 @@ import {
 
 const API_BASE_URL = "https://api.globalping.io/v1";
 const MAX_PROBE_COUNT = 5;
+const ALL_COUNTRIES_PRODUCT_ID = "com.derekdonyen.globalping.allcountries";
+const FREE_COUNTRY_CODES = ["JP", "KR", "TW"];
 
 const MEASUREMENT_MODES = [
   {
@@ -50,16 +53,78 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export default function App() {
   const [target, setTarget] = useState("8.8.8.8");
-  const [selectedCountry, setSelectedCountry] = useState("US");
+  const [selectedCountry, setSelectedCountry] = useState("JP");
   const [limit, setLimit] = useState("3");
   const [measurementType, setMeasurementType] = useState("ping");
+  const [hasAllCountries, setHasAllCountries] = useState(false);
+  const [isRestoring, setIsRestoring] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [measurement, setMeasurement] = useState(null);
   const [error, setError] = useState("");
 
+  const {
+    availablePurchases,
+    connected,
+    fetchProducts,
+    finishTransaction,
+    getAvailablePurchases,
+    products,
+    requestPurchase,
+    restorePurchases
+  } = useIAP({
+    onPurchaseSuccess: async (purchase) => {
+      if (!isAllCountriesPurchase(purchase)) {
+        return;
+      }
+
+      setHasAllCountries(true);
+      await finishTransaction({ purchase, isConsumable: false });
+      Alert.alert("Unlocked", "All countries are now available.");
+    },
+    onPurchaseError: (purchaseError) => {
+      if (purchaseError.code === ErrorCode.UserCancelled) {
+        return;
+      }
+
+      Alert.alert("Purchase failed", purchaseError.message || "Unable to complete purchase.");
+    },
+    onError: (iapError) => {
+      setError(iapError.message || "Unable to connect to the App Store.");
+    }
+  });
+
   const selectedCountryName = useMemo(() => {
     return COUNTRIES.find((country) => country.code === selectedCountry)?.name;
   }, [selectedCountry]);
+
+  const visibleCountries = useMemo(() => {
+    if (hasAllCountries) {
+      return COUNTRIES;
+    }
+
+    return COUNTRIES.filter((country) => FREE_COUNTRY_CODES.includes(country.code));
+  }, [hasAllCountries]);
+
+  const unlockProduct = products.find((product) => product.id === ALL_COUNTRIES_PRODUCT_ID);
+  const unlockPrice = unlockProduct?.displayPrice || unlockProduct?.localizedPrice || "";
+
+  useEffect(() => {
+    if (!connected) {
+      return;
+    }
+
+    fetchProducts({
+      skus: [ALL_COUNTRIES_PRODUCT_ID],
+      type: "in-app"
+    });
+    getAvailablePurchases();
+  }, [connected, fetchProducts, getAvailablePurchases]);
+
+  useEffect(() => {
+    if (availablePurchases.some(isAllCountriesPurchase)) {
+      setHasAllCountries(true);
+    }
+  }, [availablePurchases]);
 
   const createMeasurement = async () => {
     const cleanTarget = target.trim();
@@ -67,6 +132,11 @@ export default function App() {
 
     if (!cleanTarget) {
       Alert.alert("Target required", "Please enter an IP address or domain.");
+      return;
+    }
+
+    if (!hasAllCountries && !FREE_COUNTRY_CODES.includes(selectedCountry)) {
+      Alert.alert("Locked country", "Purchase All Countries to measure from this location.");
       return;
     }
 
@@ -87,6 +157,37 @@ export default function App() {
       setError(requestError.message || "Unable to run the measurement.");
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const buyAllCountries = async () => {
+    if (!connected) {
+      Alert.alert("App Store unavailable", "Please try again when the App Store connection is ready.");
+      return;
+    }
+
+    await requestPurchase({
+      type: "in-app",
+      request: {
+        apple: {
+          sku: ALL_COUNTRIES_PRODUCT_ID,
+          quantity: 1
+        }
+      }
+    });
+  };
+
+  const restoreAllCountries = async () => {
+    setIsRestoring(true);
+    setError("");
+
+    try {
+      await restorePurchases();
+      await getAvailablePurchases();
+    } catch (restoreError) {
+      Alert.alert("Restore failed", restoreError.message || "Unable to restore purchases.");
+    } finally {
+      setIsRestoring(false);
     }
   };
 
@@ -133,6 +234,15 @@ export default function App() {
               })}
             </View>
 
+            <EntitlementPanel
+              connected={connected}
+              hasAllCountries={hasAllCountries}
+              isRestoring={isRestoring}
+              onPurchase={buyAllCountries}
+              onRestore={restoreAllCountries}
+              price={unlockPrice}
+            />
+
             <Text style={styles.label}>IP or domain</Text>
             <TextInput
               autoCapitalize="none"
@@ -154,7 +264,7 @@ export default function App() {
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.countryList}
             >
-              {COUNTRIES.map((country) => {
+              {visibleCountries.map((country) => {
                 const active = country.code === selectedCountry;
                 return (
                   <Pressable
@@ -210,6 +320,51 @@ export default function App() {
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+function EntitlementPanel({
+  connected,
+  hasAllCountries,
+  isRestoring,
+  onPurchase,
+  onRestore,
+  price
+}) {
+  if (hasAllCountries) {
+    return (
+      <View style={styles.entitlementPanelUnlocked}>
+        <Text style={styles.entitlementTitle}>All countries unlocked</Text>
+        <Text style={styles.entitlementText}>Every Globalping country in the app is available.</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.entitlementPanel}>
+      <View style={styles.entitlementCopy}>
+        <Text style={styles.entitlementTitle}>Free countries: JP, KR, TW</Text>
+        <Text style={styles.entitlementText}>Unlock all country probes with a one-time purchase.</Text>
+      </View>
+      <View style={styles.entitlementActions}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={!connected}
+          onPress={onPurchase}
+          style={[styles.unlockButton, !connected && styles.secondaryButtonDisabled]}
+        >
+          <Text style={styles.unlockButtonText}>Unlock {price || ""}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={isRestoring}
+          onPress={onRestore}
+          style={[styles.restoreButton, isRestoring && styles.secondaryButtonDisabled]}
+        >
+          <Text style={styles.restoreButtonText}>{isRestoring ? "Restoring..." : "Restore"}</Text>
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -422,6 +577,14 @@ function formatAsn(value) {
   return "AS unknown";
 }
 
+function isAllCountriesPurchase(purchase) {
+  return getPurchaseProductId(purchase) === ALL_COUNTRIES_PRODUCT_ID;
+}
+
+function getPurchaseProductId(purchase) {
+  return purchase?.productId || purchase?.id || purchase?.productIds?.[0] || "";
+}
+
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
@@ -455,6 +618,71 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
     padding: 16
+  },
+  entitlementPanel: {
+    backgroundColor: "#f9fbff",
+    borderColor: "#d8e2f0",
+    borderRadius: 8,
+    borderWidth: 1,
+    gap: 12,
+    marginTop: 16,
+    padding: 12
+  },
+  entitlementPanelUnlocked: {
+    backgroundColor: "#eefbf4",
+    borderColor: "#bfe8d0",
+    borderRadius: 8,
+    borderWidth: 1,
+    marginTop: 16,
+    padding: 12
+  },
+  entitlementCopy: {
+    gap: 4
+  },
+  entitlementTitle: {
+    color: "#142033",
+    fontSize: 14,
+    fontWeight: "800"
+  },
+  entitlementText: {
+    color: "#59677a",
+    fontSize: 12,
+    lineHeight: 17
+  },
+  entitlementActions: {
+    flexDirection: "row",
+    gap: 8
+  },
+  unlockButton: {
+    alignItems: "center",
+    backgroundColor: "#123c69",
+    borderRadius: 8,
+    flex: 1,
+    minHeight: 42,
+    justifyContent: "center",
+    paddingHorizontal: 12
+  },
+  unlockButtonText: {
+    color: "#ffffff",
+    fontSize: 13,
+    fontWeight: "800"
+  },
+  restoreButton: {
+    alignItems: "center",
+    borderColor: "#cfd8e6",
+    borderRadius: 8,
+    borderWidth: 1,
+    minHeight: 42,
+    justifyContent: "center",
+    paddingHorizontal: 12
+  },
+  restoreButtonText: {
+    color: "#123c69",
+    fontSize: 13,
+    fontWeight: "800"
+  },
+  secondaryButtonDisabled: {
+    opacity: 0.5
   },
   modeSelector: {
     flexDirection: "row",
