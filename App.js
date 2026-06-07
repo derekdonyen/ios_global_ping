@@ -15,6 +15,20 @@ import {
 } from "react-native";
 
 const API_BASE_URL = "https://api.globalping.io/v1";
+const MAX_PROBE_COUNT = 5;
+
+const MEASUREMENT_MODES = [
+  {
+    key: "ping",
+    label: "Ping",
+    description: "Latency and packet loss"
+  },
+  {
+    key: "mtr",
+    label: "Route / AS",
+    description: "Hops, ASN, loss and RTT"
+  }
+];
 
 const COUNTRIES = [
   { code: "US", name: "United States" },
@@ -38,6 +52,7 @@ export default function App() {
   const [target, setTarget] = useState("8.8.8.8");
   const [selectedCountry, setSelectedCountry] = useState("US");
   const [limit, setLimit] = useState("3");
+  const [measurementType, setMeasurementType] = useState("ping");
   const [isLoading, setIsLoading] = useState(false);
   const [measurement, setMeasurement] = useState(null);
   const [error, setError] = useState("");
@@ -55,8 +70,8 @@ export default function App() {
       return;
     }
 
-    if (!Number.isFinite(parsedLimit) || parsedLimit < 1 || parsedLimit > 10) {
-      Alert.alert("Invalid probe count", "Choose between 1 and 10 probes.");
+    if (!Number.isFinite(parsedLimit) || parsedLimit < 1 || parsedLimit > MAX_PROBE_COUNT) {
+      Alert.alert("Invalid probe count", `Choose between 1 and ${MAX_PROBE_COUNT} probes.`);
       return;
     }
 
@@ -65,7 +80,7 @@ export default function App() {
     setMeasurement(null);
 
     try {
-      const created = await postMeasurement(cleanTarget, selectedCountry, parsedLimit);
+      const created = await postMeasurement(cleanTarget, selectedCountry, parsedLimit, measurementType);
       const result = await pollMeasurement(created.id);
       setMeasurement(result);
     } catch (requestError) {
@@ -86,11 +101,38 @@ export default function App() {
           <View style={styles.header}>
             <Text style={styles.title}>Global Ping</Text>
             <Text style={styles.subtitle}>
-              Run ICMP checks from Globalping probes in a selected country.
+              Run latency, route and AS checks from Globalping probes in a selected country.
             </Text>
           </View>
 
           <View style={styles.form}>
+            <Text style={styles.label}>Mode</Text>
+            <View style={styles.modeSelector}>
+              {MEASUREMENT_MODES.map((mode) => {
+                const active = mode.key === measurementType;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    key={mode.key}
+                    onPress={() => {
+                      setMeasurementType(mode.key);
+                      setMeasurement(null);
+                      setError("");
+                    }}
+                    style={[styles.modeButton, active && styles.modeButtonActive]}
+                  >
+                    <Text style={[styles.modeLabel, active && styles.modeLabelActive]}>
+                      {mode.label}
+                    </Text>
+                    <Text style={[styles.modeDescription, active && styles.modeDescriptionActive]}>
+                      {mode.description}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
             <Text style={styles.label}>IP or domain</Text>
             <TextInput
               autoCapitalize="none"
@@ -136,11 +178,12 @@ export default function App() {
             <Text style={styles.label}>Probe count</Text>
             <TextInput
               keyboardType="number-pad"
-              maxLength={2}
+              maxLength={1}
               onChangeText={setLimit}
               style={styles.input}
               value={limit}
             />
+            <Text style={styles.helperText}>Maximum {MAX_PROBE_COUNT} probes per measurement.</Text>
 
             <Pressable
               accessibilityRole="button"
@@ -155,7 +198,9 @@ export default function App() {
               {isLoading ? (
                 <ActivityIndicator color="#ffffff" />
               ) : (
-                <Text style={styles.primaryButtonText}>Run ping</Text>
+                <Text style={styles.primaryButtonText}>
+                  {measurementType === "ping" ? "Run ping" : "Trace route"}
+                </Text>
               )}
             </Pressable>
           </View>
@@ -168,7 +213,17 @@ export default function App() {
   );
 }
 
-async function postMeasurement(target, country, limit) {
+async function postMeasurement(target, country, limit, type) {
+  const measurementOptions =
+    type === "ping"
+      ? {
+          packets: 3
+        }
+      : {
+          packets: 3,
+          protocol: "ICMP"
+        };
+
   const response = await fetch(`${API_BASE_URL}/measurements`, {
     method: "POST",
     headers: {
@@ -176,12 +231,9 @@ async function postMeasurement(target, country, limit) {
     },
     body: JSON.stringify({
       target,
-      type: "ping",
+      type,
       locations: [{ country, limit }],
-      measurementOptions: {
-        packets: 3,
-        protocol: "ICMP"
-      }
+      measurementOptions
     })
   });
 
@@ -250,18 +302,35 @@ function MeasurementResult({ measurement }) {
 
 function ProbeResult({ result }) {
   const probe = result.probe || {};
-  const stats = result.result?.stats || {};
-  const timings = result.result?.timings || [];
   const location = [probe.city, probe.state, probe.country].filter(Boolean).join(", ");
+  const testResult = result.result || {};
 
   return (
     <View style={styles.resultCard}>
       <View style={styles.resultTopLine}>
         <Text style={styles.probeName}>{location || "Unknown location"}</Text>
-        <Text style={styles.status}>{result.result?.status || result.status || "done"}</Text>
+        <Text style={styles.status}>{testResult.status || result.status || "done"}</Text>
       </View>
-      <Text style={styles.network}>{probe.network || probe.asn || "Globalping probe"}</Text>
+      <Text style={styles.network}>
+        {probe.network || "Globalping probe"}
+        {probe.asn ? ` · AS${probe.asn}` : ""}
+      </Text>
 
+      {result.result?.hops ? (
+        <RouteResult result={testResult} />
+      ) : (
+        <PingResult result={testResult} />
+      )}
+    </View>
+  );
+}
+
+function PingResult({ result }) {
+  const stats = result.stats || {};
+  const timings = result.timings || [];
+
+  return (
+    <>
       <View style={styles.statsGrid}>
         <Stat label="Avg" value={formatMs(stats.avg)} />
         <Stat label="Min" value={formatMs(stats.min)} />
@@ -274,6 +343,52 @@ function ProbeResult({ result }) {
           Packets: {timings.map((timing) => formatMs(timing.rtt)).join("  ")}
         </Text>
       ) : null}
+    </>
+  );
+}
+
+function RouteResult({ result }) {
+  const hops = result.hops || [];
+
+  if (!hops.length) {
+    return <Text style={styles.emptyRoute}>No route hops returned for this probe.</Text>;
+  }
+
+  return (
+    <View style={styles.hopList}>
+      {hops.map((hop, index) => (
+        <HopRow hop={hop} hopNumber={index + 1} key={`${index}-${hop.resolvedAddress || "hop"}`} />
+      ))}
+    </View>
+  );
+}
+
+function HopRow({ hop, hopNumber }) {
+  const stats = hop.stats || {};
+  const timings = hop.timings || [];
+  const asnText = formatAsn(hop.asn);
+  const timingText = Number.isFinite(stats.avg)
+    ? `Avg ${formatMs(stats.avg)}`
+    : timings.length
+      ? timings.map((timing) => formatMs(timing.rtt)).join("  ")
+      : "No RTT";
+  const address = hop.resolvedAddress || "No reply";
+  const hostname = hop.resolvedHostname && hop.resolvedHostname !== address ? hop.resolvedHostname : "";
+
+  return (
+    <View style={styles.hopRow}>
+      <Text style={styles.hopNumber}>{hopNumber}</Text>
+      <View style={styles.hopBody}>
+        <Text style={styles.hopAddress}>{address}</Text>
+        {hostname ? <Text style={styles.hopHostname}>{hostname}</Text> : null}
+        <View style={styles.hopMetaRow}>
+          <Text style={styles.hopMeta}>{asnText}</Text>
+          <Text style={styles.hopMeta}>{timingText}</Text>
+          {Number.isFinite(stats.loss) ? (
+            <Text style={styles.hopMeta}>Loss {formatPercent(stats.loss)}</Text>
+          ) : null}
+        </View>
+      </View>
     </View>
   );
 }
@@ -293,6 +408,18 @@ function formatMs(value) {
 
 function formatPercent(value) {
   return Number.isFinite(value) ? `${value.toFixed(0)}%` : "-";
+}
+
+function formatAsn(value) {
+  if (Array.isArray(value) && value.length) {
+    return value.map((asn) => `AS${asn}`).join(", ");
+  }
+
+  if (Number.isFinite(value)) {
+    return `AS${value}`;
+  }
+
+  return "AS unknown";
 }
 
 const styles = StyleSheet.create({
@@ -329,6 +456,39 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 16
   },
+  modeSelector: {
+    flexDirection: "row",
+    gap: 8
+  },
+  modeButton: {
+    borderColor: "#cfd8e6",
+    borderRadius: 8,
+    borderWidth: 1,
+    flex: 1,
+    minHeight: 72,
+    padding: 10
+  },
+  modeButtonActive: {
+    backgroundColor: "#123c69",
+    borderColor: "#123c69"
+  },
+  modeLabel: {
+    color: "#142033",
+    fontSize: 15,
+    fontWeight: "800"
+  },
+  modeLabelActive: {
+    color: "#ffffff"
+  },
+  modeDescription: {
+    color: "#59677a",
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 4
+  },
+  modeDescriptionActive: {
+    color: "#dfe9f5"
+  },
   label: {
     color: "#1d2738",
     fontSize: 14,
@@ -345,6 +505,11 @@ const styles = StyleSheet.create({
     fontSize: 17,
     minHeight: 48,
     paddingHorizontal: 14
+  },
+  helperText: {
+    color: "#687789",
+    fontSize: 12,
+    marginTop: 7
   },
   rowHeader: {
     alignItems: "center",
@@ -502,5 +667,60 @@ const styles = StyleSheet.create({
     color: "#4d5b70",
     fontSize: 12,
     marginTop: 12
+  },
+  emptyRoute: {
+    color: "#627086",
+    fontSize: 13,
+    marginTop: 12
+  },
+  hopList: {
+    gap: 10,
+    marginTop: 14
+  },
+  hopRow: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: 10
+  },
+  hopNumber: {
+    backgroundColor: "#e9f0f8",
+    borderRadius: 8,
+    color: "#123c69",
+    fontSize: 12,
+    fontWeight: "800",
+    minWidth: 28,
+    paddingVertical: 7,
+    textAlign: "center"
+  },
+  hopBody: {
+    borderBottomColor: "#edf1f6",
+    borderBottomWidth: 1,
+    flex: 1,
+    paddingBottom: 10
+  },
+  hopAddress: {
+    color: "#111827",
+    fontSize: 14,
+    fontWeight: "800"
+  },
+  hopHostname: {
+    color: "#5d6b7d",
+    fontSize: 12,
+    marginTop: 3
+  },
+  hopMetaRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 7
+  },
+  hopMeta: {
+    backgroundColor: "#f3f6fa",
+    borderRadius: 8,
+    color: "#425168",
+    fontSize: 11,
+    fontWeight: "700",
+    paddingHorizontal: 8,
+    paddingVertical: 5
   }
 });
