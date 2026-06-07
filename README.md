@@ -33,7 +33,7 @@ npm install
 npm run ios
 ```
 
-You can also run `npm start` and open the app in Expo Go.
+In-app purchases require a native development build or TestFlight build. Expo Go cannot test StoreKit purchases.
 
 ## API
 
