@@ -57,6 +57,7 @@ export default function App() {
   const [limit, setLimit] = useState("3");
   const [measurementType, setMeasurementType] = useState("ping");
   const [hasAllCountries, setHasAllCountries] = useState(false);
+  const [hasRequestedProducts, setHasRequestedProducts] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [measurement, setMeasurement] = useState(null);
@@ -86,7 +87,7 @@ export default function App() {
         return;
       }
 
-      Alert.alert("Purchase failed", purchaseError.message || "Unable to complete purchase.");
+      Alert.alert("Purchase failed", getPurchaseFailureMessage(purchaseError));
     },
     onError: (iapError) => {
       setError(iapError.message || "Unable to connect to the App Store.");
@@ -107,17 +108,28 @@ export default function App() {
 
   const unlockProduct = products.find((product) => product.id === ALL_COUNTRIES_PRODUCT_ID);
   const unlockPrice = unlockProduct?.displayPrice || unlockProduct?.localizedPrice || "";
+  const canPurchaseAllCountries = connected && hasRequestedProducts && Boolean(unlockProduct);
 
   useEffect(() => {
     if (!connected) {
       return;
     }
 
-    fetchProducts({
-      skus: [ALL_COUNTRIES_PRODUCT_ID],
-      type: "in-app"
-    });
-    getAvailablePurchases();
+    const loadIapProducts = async () => {
+      setHasRequestedProducts(false);
+
+      try {
+        await fetchProducts({
+          skus: [ALL_COUNTRIES_PRODUCT_ID],
+          type: "in-app"
+        });
+        await getAvailablePurchases();
+      } finally {
+        setHasRequestedProducts(true);
+      }
+    };
+
+    loadIapProducts();
   }, [connected, fetchProducts, getAvailablePurchases]);
 
   useEffect(() => {
@@ -163,6 +175,14 @@ export default function App() {
   const buyAllCountries = async () => {
     if (!connected) {
       Alert.alert("App Store unavailable", "Please try again when the App Store connection is ready.");
+      return;
+    }
+
+    if (!unlockProduct) {
+      Alert.alert(
+        "Product unavailable",
+        `The App Store cannot find ${ALL_COUNTRIES_PRODUCT_ID}. Check that this exact Product ID exists as a non-consumable in App Store Connect and is ready for sandbox/TestFlight testing.`
+      );
       return;
     }
 
@@ -236,7 +256,9 @@ export default function App() {
 
             <EntitlementPanel
               connected={connected}
+              canPurchase={canPurchaseAllCountries}
               hasAllCountries={hasAllCountries}
+              hasRequestedProducts={hasRequestedProducts}
               isRestoring={isRestoring}
               onPurchase={buyAllCountries}
               onRestore={restoreAllCountries}
@@ -324,8 +346,10 @@ export default function App() {
 }
 
 function EntitlementPanel({
+  canPurchase,
   connected,
   hasAllCountries,
+  hasRequestedProducts,
   isRestoring,
   onPurchase,
   onRestore,
@@ -349,11 +373,11 @@ function EntitlementPanel({
       <View style={styles.entitlementActions}>
         <Pressable
           accessibilityRole="button"
-          disabled={!connected}
+          disabled={!canPurchase}
           onPress={onPurchase}
-          style={[styles.unlockButton, !connected && styles.secondaryButtonDisabled]}
+          style={[styles.unlockButton, !canPurchase && styles.secondaryButtonDisabled]}
         >
-          <Text style={styles.unlockButtonText}>Unlock {price || ""}</Text>
+          <Text style={styles.unlockButtonText}>{getUnlockButtonLabel(connected, hasRequestedProducts, price)}</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -364,6 +388,11 @@ function EntitlementPanel({
           <Text style={styles.restoreButtonText}>{isRestoring ? "Restoring..." : "Restore"}</Text>
         </Pressable>
       </View>
+      {connected && hasRequestedProducts && !price ? (
+        <Text style={styles.iapWarning}>
+          Product unavailable: {ALL_COUNTRIES_PRODUCT_ID}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -585,6 +614,28 @@ function getPurchaseProductId(purchase) {
   return purchase?.productId || purchase?.id || purchase?.productIds?.[0] || "";
 }
 
+function getUnlockButtonLabel(connected, hasRequestedProducts, price) {
+  if (!connected) {
+    return "Connecting";
+  }
+
+  if (!hasRequestedProducts) {
+    return "Loading";
+  }
+
+  return `Unlock ${price || ""}`;
+}
+
+function getPurchaseFailureMessage(purchaseError) {
+  const message = purchaseError?.message || "Unable to complete purchase.";
+
+  if (message.toLowerCase().includes("sku not found")) {
+    return `The App Store could not find ${ALL_COUNTRIES_PRODUCT_ID}. Create this exact Product ID as a non-consumable in App Store Connect, complete pricing/localization, and make sure agreements/tax/banking are active before testing again.`;
+  }
+
+  return message;
+}
+
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
@@ -680,6 +731,12 @@ const styles = StyleSheet.create({
     color: "#123c69",
     fontSize: 13,
     fontWeight: "800"
+  },
+  iapWarning: {
+    color: "#a15c00",
+    fontSize: 11,
+    fontWeight: "700",
+    lineHeight: 16
   },
   secondaryButtonDisabled: {
     opacity: 0.5
