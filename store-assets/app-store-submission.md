@@ -43,13 +43,16 @@ Features:
 ping,traceroute,mtr,network,asn,latency,dns,ip,diagnostics,globalping
 
 **Support URL**  
-Use the URL where you host `store-assets/support.md`.
+Use your GitHub Pages support page:
+`https://derekdonyen.github.io/ios_global_ping/support.html`
 
 **Marketing URL**  
-Optional. You can leave it blank.
+Use your GitHub Pages marketing page:
+`https://derekdonyen.github.io/ios_global_ping/`
 
 **Privacy Policy URL**  
-Use the URL where you host `store-assets/privacy-policy.md`.
+Use your GitHub Pages privacy page:
+`https://derekdonyen.github.io/ios_global_ping/privacy.html`
 
 **Copyright**  
 2026 Derek Donyen
