@@ -276,7 +276,12 @@ const files = [
 
 async function main() {
   for (const [name, svg] of files) {
-    await sharp(Buffer.from(svg)).png().toFile(path.join(outDir, name));
+    const fullSizeBuffer = await sharp(Buffer.from(svg)).png().toBuffer();
+    await sharp(fullSizeBuffer).png().toFile(path.join(outDir, name));
+    await sharp(fullSizeBuffer)
+      .resize(1242, 2688, { fit: "fill" })
+      .png()
+      .toFile(path.join(outDir, "iphone-6.5", name));
   }
 }
 

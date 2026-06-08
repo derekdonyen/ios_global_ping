@@ -56,13 +56,15 @@ Use the URL where you host `store-assets/privacy-policy.md`.
 
 ## Screenshots
 
-Upload these iPhone screenshots in this order:
+For the iPhone 6.5" screenshot slot, upload these screenshots in this order:
 
-1. `store-assets/app-store-01-free-countries.png`
-2. `store-assets/app-store-02-route-as.png`
-3. `store-assets/app-store-03-unlocked-countries.png`
+1. `store-assets/iphone-6.5/app-store-01-free-countries.png`
+2. `store-assets/iphone-6.5/app-store-02-route-as.png`
+3. `store-assets/iphone-6.5/app-store-03-unlocked-countries.png`
 
-Each screenshot is `1290 x 2796` PNG, accepted for iPhone 6.9" display screenshots.
+Each screenshot is `1242 x 2688` PNG, accepted for iPhone 6.5" display screenshots.
+
+The root `store-assets/app-store-*.png` screenshots are `1290 x 2796` and should only be used for iPhone 6.9" screenshot slots.
 
 ## In-App Purchase
 
